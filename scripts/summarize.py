@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Aggregate Freehand shard result JSON files into a Markdown report."""
+"""Aggregate Freehand vs Pi evaluation result JSON files into a Markdown report."""
 
 from __future__ import annotations
 
 import argparse
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 
@@ -18,34 +18,52 @@ def main() -> int:
     rows: list[dict] = []
     for path in sorted(results_dir.rglob("result.json")):
         try:
-            rows.append(json.loads(path.read_text(encoding="utf-8")))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data.setdefault("harness", "freehand")
+            rows.append(data)
         except Exception:
             continue
 
-    rows.sort(key=lambda r: r.get("id", ""))
-    total = len(rows)
-    passed = sum(1 for r in rows if r.get("passed"))
-    rate = (passed / total * 100.0) if total else 0.0
-    avg_sec = (sum(float(r.get("duration_sec", 0.0)) for r in rows) / total) if total else 0.0
-    statuses = Counter(r.get("status", "unknown") for r in rows)
+    by_harness: dict[str, list[dict]] = defaultdict(list)
+    by_task: dict[str, dict[str, dict]] = defaultdict(dict)
+    for r in rows:
+        h = r["harness"]
+        by_harness[h].append(r)
+        by_task[r["id"]][h] = r
 
-    print("## Freehand Evaluation Summary\n")
-    print(f"- **Total tasks**: {total}")
-    print(f"- **Passed (Pass@1)**: {passed}/{total} ({rate:.1f}%)")
-    print(f"- **Mean duration**: {avg_sec:.1f}s")
-    if statuses:
-        dist = ", ".join(f"`{k}`: {v}" for k, v in sorted(statuses.items()))
-        print(f"- **Status breakdown**: {dist}")
-    print()
+    harnesses = sorted(by_harness.keys())
 
-    if rows:
-        print("| Task | Category | Status | Duration (s) | Agent Exit | Verify Exit |")
-        print("| --- | --- | --- | ---: | ---: | ---: |")
-        for r in rows:
-            print(
-                f"| `{r.get('id')}` | {r.get('category', '')} | `{r.get('status')}` | "
-                f"{r.get('duration_sec', 0):.1f} | {r.get('exit_code')} | {r.get('verify_exit_code')} |"
-            )
+    print("## Evaluation Summary: Freehand vs Pi\n")
+    if harnesses:
+        print("| Harness | Total | Passed (Pass@1) | Mean Duration (s) | Status Breakdown |")
+        print("| --- | ---: | ---: | ---: | --- |")
+        for h in harnesses:
+            h_rows = by_harness[h]
+            total = len(h_rows)
+            passed = sum(1 for r in h_rows if r.get("passed"))
+            rate = (passed / total * 100.0) if total else 0.0
+            avg_sec = (sum(float(r.get("duration_sec", 0.0)) for r in h_rows) / total) if total else 0.0
+            statuses = Counter(r.get("status", "unknown") for r in h_rows)
+            dist = ", ".join(f"`{k}`: {v}" for k, v in sorted(statuses.items()))
+            print(f"| `{h}` | {total} | {passed}/{total} ({rate:.1f}%) | {avg_sec:.1f} | {dist} |")
+        print()
+
+    if by_task and harnesses:
+        cols = " | ".join(f"`{h}`" for h in harnesses)
+        sep = " | ".join("---" for _ in harnesses)
+        print("### Side-by-Side Task Results\n")
+        print(f"| Task | Category | {cols} |")
+        print(f"| --- | --- | {sep} |")
+        for task_id in sorted(by_task.keys()):
+            sample = next(iter(by_task[task_id].values()))
+            cells = []
+            for h in harnesses:
+                r = by_task[task_id].get(h)
+                if not r:
+                    cells.append("-")
+                else:
+                    cells.append(f"`{r.get('status')}` ({r.get('duration_sec', 0):.1f}s)")
+            print(f"| `{task_id}` | {sample.get('category', '')} | {' | '.join(cells)} |")
 
     return 0
 

@@ -1,4 +1,4 @@
-name: Evaluate Freehand
+name: Evaluate Freehand vs Pi
 
 on:
   workflow_dispatch:
@@ -29,12 +29,13 @@ permissions:
 
 jobs:
   eval:
-    name: Shard ${{ matrix.shard }}
+    name: ${{ matrix.harness }} / shard-${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
+        harness: [freehand, pi]
         shard: [0, 1, 2]
 
     steps:
@@ -42,25 +43,40 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install uv
+        if: matrix.harness == 'freehand'
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
 
       - name: Install Freehand
+        if: matrix.harness == 'freehand'
         run: |
           uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Verify Docker & Freehand
+      - name: Set up Node.js
+        if: matrix.harness == 'pi'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Pi coding agent
+        if: matrix.harness == 'pi'
+        run: |
+          npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+          pi --version
+
+      - name: Verify Docker & Harness
         run: |
           docker version --format 'Docker Server: {{.Server.Version}}'
-          freehand --help | head -n 5
+          ${{ matrix.harness }} --help | head -n 5
 
       - name: Run evaluation shard
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
           python3 scripts/run_eval.py \
+            --harness "${{ matrix.harness }}" \
             --tasks "${{ inputs.tasks_file }}" \
             --model "${{ inputs.model }}" \
             --api-base "${{ inputs.api_base }}" \
@@ -74,7 +90,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: freehand-results-shard-${{ matrix.shard }}
+          name: eval-results-${{ matrix.harness }}-shard-${{ matrix.shard }}
           path: results/
           retention-days: 14
 
@@ -91,7 +107,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: results
-          pattern: freehand-results-shard-*
+          pattern: eval-results-*
 
       - name: Write summary table
         run: |

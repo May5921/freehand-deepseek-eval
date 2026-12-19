@@ -1,6 +1,10 @@
-# Freehand × DeepSeek-V4.1-Flash 公开评测仓库
+# Freehand vs Pi × DeepSeek-V4.1-Flash 公开评测仓库
 
-用 **GitHub Actions**（公开仓库免费 runner + Docker 隔离）评测 [microsoft/FreeHand](https://github.com/microsoft/FreeHand) 搭配 **DeepSeek-V4.1-Flash**（或任意 OpenAI 兼容接口）的表现。
+用 **GitHub Actions**（公开仓库免费 runner + Docker 隔离）对比评测：
+- **实验组**：[microsoft/FreeHand](https://github.com/microsoft/FreeHand)（极简单 `bash` harness）
+- **对照组**：**Pi**（`@earendil-works/pi-coding-agent`）
+
+搭配 **DeepSeek-V4.1-Flash**（或任意 OpenAI 兼容接口）跑同样的任务并生成并排对比表。
 
 ## 目录结构
 

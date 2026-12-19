@@ -22,31 +22,95 @@ def run_cmd(cmd: list[str], timeout: int | None = None, env: dict[str, str] | No
     )
 
 
-def ensure_freehand_bin() -> str:
-    check = run_cmd(["which", "freehand"])
+def ensure_bin(name: str) -> str:
+    check = run_cmd(["which", name])
     if check.returncode == 0 and check.stdout.strip():
         return check.stdout.strip()
-    raise SystemExit("freehand binary not found in PATH")
+    raise SystemExit(f"{name} binary not found in PATH")
+
+
+def ensure_pi_models_config(api_base: str, api_key_env: str, model: str) -> None:
+    """Write ~/.pi/agent/models.json pointing to the OpenAI-compatible endpoint."""
+    cfg_dir = Path.home() / ".pi" / "agent"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    base_url = api_base.rstrip("/")
+    cfg = {
+        "providers": {
+            "custom": {
+                "baseUrl": base_url,
+                "api": "openai-completions",
+                "apiKey": f"${api_key_env}",
+                "models": [
+                    {
+                        "id": model,
+                        "name": model,
+                        "contextWindow": 1000000,
+                        "maxTokens": 65536,
+                        "input": ["text"],
+                        "reasoning": True,
+                        "compat": {
+                            "requiresReasoningContentOnAssistantMessages": True,
+                            "thinkingFormat": "deepseek",
+                        },
+                    }
+                ],
+            }
+        }
+    }
+    (cfg_dir / "models.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+
+def build_agent_cmd(
+    harness: str,
+    harness_bin: str,
+    *,
+    api_base: str,
+    api_key_env: str,
+    model: str,
+    wrapped_prompt: str,
+) -> list[str]:
+    if harness == "freehand":
+        return [
+            harness_bin,
+            "--provider", "openai-chat",
+            "--api-base", api_base,
+            "--api-key-env", api_key_env,
+            "--model", model,
+            "-p", wrapped_prompt,
+        ]
+    if harness == "pi":
+        return [
+            harness_bin,
+            "-p",
+            "--no-session",
+            "--mode", "json",
+            "--provider", "custom",
+            "--model", model,
+            wrapped_prompt,
+        ]
+    raise ValueError(f"Unsupported harness: {harness}")
 
 
 def run_single_task(
     task: dict,
     *,
+    harness: str,
+    harness_bin: str,
     model: str,
     api_base: str,
     api_key_env: str,
     timeout_sec: int,
     out_dir: Path,
-    freehand_bin: str,
 ) -> dict:
     task_id = task["id"]
     image = task.get("image", "python:3.12-slim")
-    container_name = f"fh-eval-{task_id}-{os.getpid()}".replace("/", "-")[:60]
+    container_name = f"eval-{harness}-{task_id}-{os.getpid()}".replace("/", "-")[:60]
     task_out = out_dir / task_id
     task_out.mkdir(parents=True, exist_ok=True)
 
     result: dict = {
         "id": task_id,
+        "harness": harness,
         "category": task.get("category", "uncategorized"),
         "image": image,
         "model": model,
@@ -101,17 +165,17 @@ def run_single_task(
             result["status"] = "missing_api_key"
             return result
 
-        fh_cmd = [
-            freehand_bin,
-            "--provider", "openai-chat",
-            "--api-base", api_base,
-            "--api-key-env", api_key_env,
-            "--model", model,
-            "-p", wrapped_prompt,
-        ]
+        agent_cmd = build_agent_cmd(
+            harness,
+            harness_bin,
+            api_base=api_base,
+            api_key_env=api_key_env,
+            model=model,
+            wrapped_prompt=wrapped_prompt,
+        )
 
         try:
-            proc = run_cmd(fh_cmd, timeout=timeout_sec, env=env)
+            proc = run_cmd(agent_cmd, timeout=timeout_sec, env=env)
             result["exit_code"] = proc.returncode
             (task_out / "agent_stdout.log").write_text(proc.stdout, encoding="utf-8")
             (task_out / "agent_stderr.log").write_text(proc.stderr, encoding="utf-8")
@@ -144,6 +208,7 @@ def run_single_task(
 
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--harness", choices=["freehand", "pi"], default="freehand", help="Agent harness to evaluate")
     parser.add_argument("--tasks", required=True, help="Path to tasks JSON file")
     parser.add_argument("--model", required=True, help="Model ID for the OpenAI-compatible API")
     parser.add_argument("--api-base", default="https://api.deepseek.com/v1")
@@ -157,27 +222,31 @@ def main() -> int:
     all_tasks = json.loads(Path(args.tasks).read_text(encoding="utf-8"))
     shard_tasks = [t for i, t in enumerate(all_tasks) if i % args.num_shards == args.shard_index]
 
-    out_dir = Path(args.out_dir) / f"shard-{args.shard_index}"
+    out_dir = Path(args.out_dir) / args.harness / f"shard-{args.shard_index}"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     if not shard_tasks:
-        print(f"No tasks assigned to shard {args.shard_index}/{args.num_shards}")
+        print(f"No tasks assigned to {args.harness} shard {args.shard_index}/{args.num_shards}")
         return 0
 
-    freehand_bin = ensure_freehand_bin()
+    if args.harness == "pi":
+        ensure_pi_models_config(args.api_base, args.api_key_env, args.model)
+
+    harness_bin = ensure_bin(args.harness)
     results = []
     for task in shard_tasks:
-        print(f"=== Running {task['id']} ===", flush=True)
+        print(f"=== [{args.harness}] Running {task['id']} ===", flush=True)
         res = run_single_task(
             task,
+            harness=args.harness,
+            harness_bin=harness_bin,
             model=args.model,
             api_base=args.api_base,
             api_key_env=args.api_key_env,
             timeout_sec=args.timeout_sec,
             out_dir=out_dir,
-            freehand_bin=freehand_bin,
         )
-        print(f"-> {res['id']}: {res['status']} ({res['duration_sec']}s)", flush=True)
+        print(f"-> [{args.harness}] {res['id']}: {res['status']} ({res['duration_sec']}s)", flush=True)
         results.append(res)
 
     summary_path = out_dir / "shard_results.json"
