@@ -1,0 +1,151 @@
+name: Evaluate MiniRaft Chaos Task (Freehand vs Pi, 3 Trials)
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "DeepSeek API model ID"
+        required: true
+        default: "deepseek-flash"
+        type: string
+      api_base:
+        description: "OpenAI-compatible API base URL"
+        required: true
+        default: "https://api.deepseek.com/v1"
+        type: string
+      timeout_sec:
+        description: "Agent timeout in seconds per trial"
+        required: true
+        default: "1200"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    name: ${{ matrix.harness }} / trial-${{ matrix.trial }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        harness: [freehand, pi]
+        trial: [1, 2, 3]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+
+      - name: Install pytest
+        run: python3 -m pip install pytest
+
+      - name: Install Freehand
+        if: matrix.harness == 'freehand'
+        run: |
+          uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Set up Node.js & install Pi
+        if: matrix.harness == 'pi'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Pi coding agent
+        if: matrix.harness == 'pi'
+        run: |
+          npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+          pi --version
+
+      - name: Run MiniRaft trial
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          python3 scripts/run_miniraft_eval.py \
+            --harness "${{ matrix.harness }}" \
+            --trial "${{ matrix.trial }}" \
+            --model "${{ inputs.model }}" \
+            --api-base "${{ inputs.api_base }}" \
+            --api-key-env DEEPSEEK_API_KEY \
+            --timeout-sec "${{ inputs.timeout_sec }}" \
+            --out-dir results
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: miniraft-results-${{ matrix.harness }}-t${{ matrix.trial }}
+          path: results/
+          retention-days: 14
+
+  summarize:
+    name: Summarize MiniRaft Results (Pass@3)
+    needs: eval
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: results
+          pattern: miniraft-results-*
+
+      - name: Write Pass@3 summary table
+        run: |
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json
+          from collections import defaultdict
+          from pathlib import Path
+
+          rows = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(Path("results").rglob("result.json"))]
+          by_h = defaultdict(list)
+          for r in rows:
+              by_h[r["harness"]].append(r)
+
+          print("## MiniRaft Chaos Benchmark (MIT 6.824-Level, 3 Trials)\n")
+          print("### 1. Overall Summary (Pass@3 / Reliability)\n")
+          print("| Harness | Trials Passed | Pass@3 | Pass^3 | Avg Tests | Best / Worst | Avg Time (s) | Avg Tools | Avg Diff (f / +/-) | Total / Avg Cost |")
+          print("| --- | ---: | :---: | :---: | ---: | ---: | ---: | ---: | --- | --- |")
+          for h in sorted(by_h):
+              hr = sorted(by_h[h], key=lambda x: x["trial"])
+              n = len(hr)
+              p = sum(1 for r in hr if r["passed"])
+              pass_at_3 = "YES" if p >= 1 else "NO"
+              pass_pow_3 = "YES" if (n == 3 and p == 3) else "NO"
+              scores = [r["eval_passed"] for r in hr]
+              tot = hr[0]["eval_total"] if hr else 14
+              durs = [r["agent_duration_sec"] for r in hr]
+              tools = [r["tool_calls"] for r in hr if isinstance(r.get("tool_calls"), (int, float))]
+              costs = [r["cost_usd"] for r in hr if isinstance(r.get("cost_usd"), (int, float))]
+              af = sum(r["files_changed"] for r in hr) / n
+              aa = sum(r["lines_added"] for r in hr) / n
+              ad = sum(r["lines_deleted"] for r in hr) / n
+              t_str = f"{sum(tools)/len(tools):.1f}" if tools else "-"
+              c_str = f"${sum(costs):.4f} / ${sum(costs)/len(costs):.4f}" if costs else "-"
+              print(
+                  f"| `{h}` | {p}/{n} | **{pass_at_3}** | {pass_pow_3} | {sum(scores)/n:.1f}/{tot} "
+                  f"| {max(scores)} / {min(scores)} | {sum(durs)/n:.1f} | {t_str} | {af:.1f}f / +{aa:.0f} / -{ad:.0f} | {c_str} |"
+              )
+          print()
+
+          print("### 2. Per-Trial Breakdown\n")
+          print("| Harness | Trial | Status | Tests | Time (s) | Turns | Tools | Diff | Tokens (in / cache / out) | Cost |")
+          print("| --- | ---: | --- | ---: | ---: | ---: | ---: | --- | --- | ---: |")
+          for r in sorted(rows, key=lambda x: (x["harness"], x["trial"])):
+              cost = f"${r['cost_usd']:.4f}" if isinstance(r.get("cost_usd"), (int, float)) else "-"
+              tok = f"{r.get('uncached_input_tokens') or '-'} / {r.get('cached_tokens') or '-'} / {r.get('output_tokens') or '-'}"
+              print(
+                  f"| `{r['harness']}` | {r['trial']} | `{r['status']}` | {r['eval_passed']}/{r['eval_total']} "
+                  f"| {r['agent_duration_sec']:.1f} | {r.get('turns') or '-'} | {r.get('tool_calls') or '-'} "
+                  f"| {r['files_changed']}f +{r['lines_added']}/-{r['lines_deleted']} | {tok} | {cost} |"
+              )
+          PY
