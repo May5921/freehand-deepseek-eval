@@ -14,13 +14,14 @@ on:
         default: "https://api.deepseek.com/v1"
         type: string
       task_set:
-        description: "starter (4 CPU tasks) or full (all 10 curated CPU tasks)"
+        description: "starter (4 CPU tasks), full (all 10 curated CPU tasks) or hard3 (3 hardest)"
         required: true
         default: "starter"
         type: choice
         options:
           - starter
           - full
+          - hard3
       timeout_multiplier:
         description: "Harbor timeout multiplier (lower saves CI time)"
         required: true
@@ -49,6 +50,8 @@ jobs:
           mode = "${{ inputs.task_set }}"
           if mode == "starter":
               chosen = [t["id"] for t in tasks if t.get("starter")]
+          elif mode == "hard3":
+              chosen = [t["id"] for t in sorted(tasks, key=lambda t: -t.get("expert_hours", 0))[:3]]
           else:
               chosen = [t["id"] for t in tasks]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
@@ -60,7 +63,7 @@ jobs:
     name: ${{ matrix.harness }} / ${{ matrix.task }}
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -95,28 +98,60 @@ jobs:
           git sparse-checkout set "tasks/${{ matrix.task }}"
           ls -la "tasks/${{ matrix.task }}"
 
+      - name: Start OpenCode Go proxy
+        if: contains(inputs.api_base, 'opencode')
+        run: |
+          nohup python3 scripts/opencode_proxy.py 8797 "${{ inputs.api_base }}" > /tmp/opencode-proxy.log 2>&1 &
+          sleep 1
+          GW=$(ip -4 addr show docker0 2>/dev/null | grep -oP 'inet \K[0-9.]+' | head -1)
+          [ -n "$GW" ] || GW=172.17.0.1
+          echo "OPENCODE_PROXY_URL=http://$GW:8797" >> "$GITHUB_ENV"
+          echo "OPENCODE_PROXY_V1_URL=http://$GW:8797/v1" >> "$GITHUB_ENV"
+
       - name: Run Harbor trial
         env:
           OPENAI_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPENAI_BASE_URL: ${{ inputs.api_base }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPENCODE_GO_KEY: ${{ secrets.OPENCODE_GO_KEY }}
         run: |
           mkdir -p tb-jobs
+          MODEL="${{ inputs.model }}"
           if [ "${{ matrix.harness }}" = "freehand" ]; then
-            harbor run \
-              -p "/tmp/terminal-bench/tasks/${{ matrix.task }}" \
-              -a "freehand.integrations.harbor:FreehandAgent" \
-              -m "${{ inputs.model }}" \
-              --ak "api_base=${{ inputs.api_base }}" \
-              --ak "api_key_env=DEEPSEEK_API_KEY" \
-              --timeout-multiplier "${{ inputs.timeout_multiplier }}" \
-              -o tb-jobs \
-              --job-name "tb-${{ matrix.harness }}-${{ matrix.task }}"
+            if [ -n "${OPENCODE_PROXY_URL:-}" ]; then
+              harbor run \
+                -p "/tmp/terminal-bench/tasks/${{ matrix.task }}" \
+                -a "freehand.integrations.harbor:FreehandAgent" \
+                -m "$MODEL" \
+                --ak "api_base=$OPENCODE_PROXY_URL" \
+                --ak "api_key_env=OPENCODE_GO_KEY" \
+                --ae "OPENCODE_GO_KEY=${{ secrets.OPENCODE_GO_KEY }}" \
+                --timeout-multiplier "${{ inputs.timeout_multiplier }}" \
+                -o tb-jobs \
+                --job-name "tb-${{ matrix.harness }}-${{ matrix.task }}"
+            else
+              harbor run \
+                -p "/tmp/terminal-bench/tasks/${{ matrix.task }}" \
+                -a "freehand.integrations.harbor:FreehandAgent" \
+                -m "$MODEL" \
+                --ak "api_base=${{ inputs.api_base }}" \
+                --ak "api_key_env=DEEPSEEK_API_KEY" \
+                --ae "DEEPSEEK_API_KEY=${{ secrets.DEEPSEEK_API_KEY }}" \
+                --timeout-multiplier "${{ inputs.timeout_multiplier }}" \
+                -o tb-jobs \
+                --job-name "tb-${{ matrix.harness }}-${{ matrix.task }}"
+            fi
           else
+            if [ -n "${OPENCODE_PROXY_V1_URL:-}" ]; then
+              export OPENAI_BASE_URL="$OPENCODE_PROXY_V1_URL"
+              export OPENAI_API_KEY="${{ secrets.OPENCODE_GO_KEY }}"
+            fi
             harbor run \
               -p "/tmp/terminal-bench/tasks/${{ matrix.task }}" \
               -a pi \
-              -m "openai/${{ inputs.model }}" \
+              -m "openai/$MODEL" \
+              --ae "OPENAI_BASE_URL=$OPENAI_BASE_URL" \
+              --ae "OPENAI_API_KEY=$OPENAI_API_KEY" \
               --timeout-multiplier "${{ inputs.timeout_multiplier }}" \
               -o tb-jobs \
               --job-name "tb-${{ matrix.harness }}-${{ matrix.task }}"

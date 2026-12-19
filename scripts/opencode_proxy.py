@@ -16,7 +16,10 @@ SID = [str(uuid.uuid4())]
 class H(http.server.BaseHTTPRequestHandler):
     def _forward(self, body: bytes | None = None, retry: bool = True) -> None:
         method = "POST" if body is not None else "GET"
-        req = urllib.request.Request(UPSTREAM + self.path, data=body, method=method)
+        path = self.path
+        if path.startswith("/v1/"):
+            path = path[3:]
+        req = urllib.request.Request(UPSTREAM + path, data=body, method=method)
         for k, v in self.headers.items():
             if k.lower() not in ("host", "content-length", "connection"):
                 req.add_header(k, v)
@@ -62,4 +65,4 @@ class H(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+    http.server.ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
