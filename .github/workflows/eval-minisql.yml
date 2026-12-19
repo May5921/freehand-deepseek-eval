@@ -62,15 +62,25 @@ jobs:
           npm install -g --ignore-scripts @earendil-works/pi-coding-agent
           pi --version
 
+      - name: Start OpenCode Go proxy
+        if: contains(inputs.api_base, 'opencode')
+        run: |
+          nohup python3 scripts/opencode_proxy.py 8797 "${{ inputs.api_base }}" > /tmp/opencode-proxy.log 2>&1 &
+          sleep 1
+
       - name: Run MiniSQL 1-shot boss fight
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPENCODE_GO_KEY: ${{ secrets.OPENCODE_GO_KEY }}
         run: |
+          KEY_ENV=DEEPSEEK_API_KEY
+          API_BASE="${{ inputs.api_base }}"
+          case "$API_BASE" in *opencode*) KEY_ENV=OPENCODE_GO_KEY; API_BASE=http://127.0.0.1:8797 ;; esac
           python3 scripts/run_minisql_eval.py \
             --harness "${{ matrix.harness }}" \
             --model "${{ inputs.model }}" \
-            --api-base "${{ inputs.api_base }}" \
-            --api-key-env DEEPSEEK_API_KEY \
+            --api-base "$API_BASE" \
+            --api-key-env "$KEY_ENV" \
             --timeout-sec "${{ inputs.timeout_sec }}" \
             --out-dir results
 
