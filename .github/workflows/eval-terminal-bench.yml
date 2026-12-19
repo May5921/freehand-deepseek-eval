@@ -126,7 +126,10 @@ jobs:
                 --ak "api_base=$OPENCODE_PROXY_URL" \
                 --ak "api_key_env=OPENCODE_GO_KEY" \
                 --ae "OPENCODE_GO_KEY=${{ secrets.OPENCODE_GO_KEY }}" \
-                --timeout-multiplier "${{ inputs.timeout_multiplier }}" \
+                --agent-timeout-multiplier "${{ inputs.timeout_multiplier }}" \
+                --environment-build-timeout-multiplier 1.0 \
+                --verifier-timeout-multiplier 1.0 \
+                --agent-setup-timeout-multiplier 1.0 \
                 -o tb-jobs \
                 --job-name "tb-${{ matrix.harness }}-${{ matrix.task }}"
             else
@@ -137,7 +140,10 @@ jobs:
                 --ak "api_base=${{ inputs.api_base }}" \
                 --ak "api_key_env=DEEPSEEK_API_KEY" \
                 --ae "DEEPSEEK_API_KEY=${{ secrets.DEEPSEEK_API_KEY }}" \
-                --timeout-multiplier "${{ inputs.timeout_multiplier }}" \
+                --agent-timeout-multiplier "${{ inputs.timeout_multiplier }}" \
+                --environment-build-timeout-multiplier 1.0 \
+                --verifier-timeout-multiplier 1.0 \
+                --agent-setup-timeout-multiplier 1.0 \
                 -o tb-jobs \
                 --job-name "tb-${{ matrix.harness }}-${{ matrix.task }}"
             fi
@@ -149,10 +155,14 @@ jobs:
             harbor run \
               -p "/tmp/terminal-bench/tasks/${{ matrix.task }}" \
               -a pi \
+              --ak model_api=openai-completions \
               -m "openai/$MODEL" \
               --ae "OPENAI_BASE_URL=$OPENAI_BASE_URL" \
               --ae "OPENAI_API_KEY=$OPENAI_API_KEY" \
-              --timeout-multiplier "${{ inputs.timeout_multiplier }}" \
+              --agent-timeout-multiplier "${{ inputs.timeout_multiplier }}" \
+              --environment-build-timeout-multiplier 1.0 \
+              --verifier-timeout-multiplier 1.0 \
+              --agent-setup-timeout-multiplier 1.0 \
               -o tb-jobs \
               --job-name "tb-${{ matrix.harness }}-${{ matrix.task }}"
           fi
