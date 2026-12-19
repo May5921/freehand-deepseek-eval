@@ -14,7 +14,7 @@ on:
         default: "https://api.deepseek.com/v1"
         type: string
       task_set:
-        description: "starter (4 CPU tasks), full (all 10 curated CPU tasks) or hard3 (3 hardest)"
+        description: "starter (4 CPU tasks), full (all 10 curated CPU tasks) or hard3 (3 hardest root-user tasks)"
         required: true
         default: "starter"
         type: choice
@@ -51,7 +51,7 @@ jobs:
           if mode == "starter":
               chosen = [t["id"] for t in tasks if t.get("starter")]
           elif mode == "hard3":
-              chosen = [t["id"] for t in sorted(tasks, key=lambda t: -t.get("expert_hours", 0))[:3]]
+              chosen = ["ks-solver-cpp", "session-window-debug", "wal-recovery-ordering"]
           else:
               chosen = [t["id"] for t in tasks]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
@@ -156,6 +156,9 @@ jobs:
               -p "/tmp/terminal-bench/tasks/${{ matrix.task }}" \
               -a pi \
               --ak model_api=openai-completions \
+              --ak reasoning_effort=high \
+              --ak max_output_tokens=65536 \
+              --ak context_window=1000000 \
               -m "openai/$MODEL" \
               --ae "OPENAI_BASE_URL=$OPENAI_BASE_URL" \
               --ae "OPENAI_API_KEY=$OPENAI_API_KEY" \
