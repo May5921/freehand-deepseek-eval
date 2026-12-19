@@ -1,0 +1,124 @@
+name: Evaluate Long-Horizon Task (Freehand vs Pi)
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "DeepSeek API model ID"
+        required: true
+        default: "deepseek-flash"
+        type: string
+      api_base:
+        description: "OpenAI-compatible API base URL"
+        required: true
+        default: "https://api.deepseek.com/v1"
+        type: string
+      timeout_sec:
+        description: "Agent timeout in seconds"
+        required: true
+        default: "600"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    name: ${{ matrix.harness }} / lh-delegation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        harness: [freehand, pi]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+
+      - name: Install pytest
+        run: python3 -m pip install pytest
+
+      - name: Install Freehand
+        if: matrix.harness == 'freehand'
+        run: |
+          uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Set up Node.js & install Pi
+        if: matrix.harness == 'pi'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Pi coding agent
+        if: matrix.harness == 'pi'
+        run: |
+          npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+          pi --version
+
+      - name: Run long-horizon benchmark
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          python3 scripts/run_lh_eval.py \
+            --harness "${{ matrix.harness }}" \
+            --model "${{ inputs.model }}" \
+            --api-base "${{ inputs.api_base }}" \
+            --api-key-env DEEPSEEK_API_KEY \
+            --timeout-sec "${{ inputs.timeout_sec }}" \
+            --out-dir results
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lh-results-${{ matrix.harness }}
+          path: results/
+          retention-days: 14
+
+  summarize:
+    name: Summarize Long-Horizon Results
+    needs: eval
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: results
+          pattern: lh-results-*
+
+      - name: Write summary table
+        run: |
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json
+          from pathlib import Path
+
+          rows = []
+          for p in sorted(Path("results").rglob("result.json")):
+              rows.append(json.loads(p.read_text(encoding="utf-8")))
+          rows.sort(key=lambda r: r.get("harness", ""))
+
+          print("## Long-Horizon Benchmark: Freehand vs Pi (`deepseek-flash`)\n")
+          print("| Harness | Status | Eval Tests | Regression | Agent Time (s) | Turns | Tools | Diff (files / +/-) | Tokens (in / cache / out) | Est. Cost (Off-Peak) |")
+          print("| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: |")
+          for r in rows:
+              cost = f"${r['cost_usd']:.4f}" if isinstance(r.get("cost_usd"), (int, float)) else "-"
+              tok = f"{r.get('uncached_input_tokens') or '-'} / {r.get('cached_tokens') or '-'} / {r.get('output_tokens') or '-'}"
+              print(
+                  f"| `{r['harness']}` | `{r['status']}` | {r['eval_passed']}/{r['eval_total']} "
+                  f"| {r['regression_passed']}/{r['regression_total']} | {r['agent_duration_sec']:.1f} "
+                  f"| {r.get('turns') or '-'} | {r.get('tool_calls') or '-'} "
+                  f"| {r['files_changed']}f / +{r['lines_added']} / -{r['lines_deleted']} "
+                  f"| {tok} | {cost} |"
+              )
+          PY
