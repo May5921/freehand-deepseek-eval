@@ -1,0 +1,82 @@
+[
+  {
+    "id": "bun-sourcemap-leak",
+    "category": "Software / Systems",
+    "expert_hours": 1.5,
+    "cpus": 2,
+    "memory_mb": 4096,
+    "starter": true
+  },
+  {
+    "id": "interleaved-vigenere",
+    "category": "Security / Cryptography",
+    "expert_hours": 2.0,
+    "cpus": 4,
+    "memory_mb": 4096,
+    "starter": true
+  },
+  {
+    "id": "cargo-flight-dispatch",
+    "category": "Operations / Logistics",
+    "expert_hours": 2.5,
+    "cpus": 2,
+    "memory_mb": 4096,
+    "starter": true
+  },
+  {
+    "id": "vf2-speedup-networkx",
+    "category": "Software / Algorithms",
+    "expert_hours": 4.0,
+    "cpus": 2,
+    "memory_mb": 8192,
+    "starter": true
+  },
+  {
+    "id": "layout-config-recreation",
+    "category": "Media / Design",
+    "expert_hours": 2.0,
+    "cpus": 2,
+    "memory_mb": 8192,
+    "starter": false
+  },
+  {
+    "id": "react-lead-form",
+    "category": "Software / Frontend",
+    "expert_hours": 5.0,
+    "cpus": 2,
+    "memory_mb": 4096,
+    "starter": false
+  },
+  {
+    "id": "wal-recovery-ordering",
+    "category": "Software / Databases",
+    "expert_hours": 6.0,
+    "cpus": 2,
+    "memory_mb": 4096,
+    "starter": false
+  },
+  {
+    "id": "session-window-debug",
+    "category": "Software / Systems",
+    "expert_hours": 8.0,
+    "cpus": 2,
+    "memory_mb": 4096,
+    "starter": false
+  },
+  {
+    "id": "ks-solver-cpp",
+    "category": "Science / Physics",
+    "expert_hours": 10.0,
+    "cpus": 4,
+    "memory_mb": 8192,
+    "starter": false
+  },
+  {
+    "id": "rs-archive-clone",
+    "category": "Software / Algorithms",
+    "expert_hours": 16.0,
+    "cpus": 4,
+    "memory_mb": 4096,
+    "starter": false
+  }
+]
