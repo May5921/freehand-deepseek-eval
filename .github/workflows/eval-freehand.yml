@@ -1,0 +1,98 @@
+name: Evaluate Freehand
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "OpenAI-compatible model ID (e.g. your DeepSeek-V4.1-Flash model name)"
+        required: true
+        default: "deepseek-chat"
+        type: string
+      api_base:
+        description: "OpenAI-compatible API base URL"
+        required: true
+        default: "https://api.deepseek.com/v1"
+        type: string
+      tasks_file:
+        description: "Path to tasks JSON file"
+        required: true
+        default: "tasks/smoke.json"
+        type: string
+      timeout_sec:
+        description: "Per-task timeout in seconds"
+        required: true
+        default: "300"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    name: Shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Freehand
+        run: |
+          uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Docker & Freehand
+        run: |
+          docker version --format 'Docker Server: {{.Server.Version}}'
+          freehand --help | head -n 5
+
+      - name: Run evaluation shard
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          python3 scripts/run_eval.py \
+            --tasks "${{ inputs.tasks_file }}" \
+            --model "${{ inputs.model }}" \
+            --api-base "${{ inputs.api_base }}" \
+            --api-key-env DEEPSEEK_API_KEY \
+            --timeout-sec "${{ inputs.timeout_sec }}" \
+            --shard-index "${{ matrix.shard }}" \
+            --num-shards 3 \
+            --out-dir results
+
+      - name: Upload shard artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: freehand-results-shard-${{ matrix.shard }}
+          path: results/
+          retention-days: 14
+
+  summarize:
+    name: Summarize Results
+    needs: eval
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download shard artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: results
+          pattern: freehand-results-shard-*
+
+      - name: Write summary table
+        run: |
+          python3 scripts/summarize.py --results-dir results | tee -a "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,26 @@
+[
+  {
+    "id": "smoke-01-python-bugfix",
+    "category": "bugfix",
+    "image": "python:3.12-slim",
+    "setup": "cat <<'EOF' > /workspace/calc.py\ndef clamp(value, low, high):\n    if value < low:\n        return high\n    if value > high:\n        return low\n    return value\nEOF",
+    "prompt": "In /workspace, fix the bug in calc.py so clamp(value, low, high) returns low when value < low, high when value > high, and value otherwise. Do not change the function signature.",
+    "verify": "python3 -c \"import sys; sys.path.insert(0, '/workspace'); from calc import clamp; assert clamp(-5, 0, 10) == 0; assert clamp(15, 0, 10) == 10; assert clamp(4, 0, 10) == 4; assert clamp(0, 0, 10) == 0; assert clamp(10, 0, 10) == 10; print('OK')\""
+  },
+  {
+    "id": "smoke-02-log-parse",
+    "category": "cli-data",
+    "image": "python:3.12-slim",
+    "setup": "cat <<'EOF' > /workspace/app.log\n2026-12-01 INFO started\n2026-12-01 ERROR timeout code=504\n2026-12-01 WARN retry\n2026-12-01 ERROR connection_reset code=502\n2026-12-01 ERROR timeout code=504\n2026-12-01 INFO done\nEOF",
+    "prompt": "Parse /workspace/app.log and write a JSON object to /workspace/summary.json with keys 'error_count' (integer total number of ERROR lines) and 'unique_codes' (sorted list of string HTTP codes extracted from code=NNN on ERROR lines).",
+    "verify": "python3 -c \"import json; d = json.load(open('/workspace/summary.json')); assert d == {'error_count': 3, 'unique_codes': ['502', '504']}, d; print('OK')\""
+  },
+  {
+    "id": "smoke-03-csv-agg",
+    "category": "scripting",
+    "image": "python:3.12-slim",
+    "setup": "cat <<'EOF' > /workspace/sales.csv\nteam,amount\nalpha,10\nbeta,25\nalpha,15\ngamma,5\nbeta,10\nEOF",
+    "prompt": "Read /workspace/sales.csv and write /workspace/totals.csv sorted alphabetically by team name, with header 'team,total' and the summed integer amount for each team.",
+    "verify": "python3 -c \"import pathlib; text = pathlib.Path('/workspace/totals.csv').read_text().strip().splitlines(); assert text == ['team,total', 'alpha,25', 'beta,35', 'gamma,5'], text; print('OK')\""
+  }
+]
